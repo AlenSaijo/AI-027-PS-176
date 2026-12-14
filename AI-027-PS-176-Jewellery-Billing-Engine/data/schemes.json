@@ -1,0 +1,12 @@
+{
+  "SCH-001": {
+    "customer_id": "C-001",
+    "monthly_instalment": "5000",
+    "paid_months": 12
+  },
+  "SCH-002": {
+    "customer_id": "C-002",
+    "monthly_instalment": "3000",
+    "paid_months": 11
+  }
+}

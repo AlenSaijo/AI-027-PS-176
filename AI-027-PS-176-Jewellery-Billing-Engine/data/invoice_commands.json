@@ -1,0 +1,50 @@
+[
+  {
+    "type": "INVOICE",
+    "invoice_id": "INV-0001",
+    "timestamp": "2026-12-06T11:30:00",
+    "customer_id": "C-001",
+    "items": [
+      {
+        "tag_id": "G-1001"
+      }
+    ],
+    "making_discount_percent": "10",
+    "scheme_id": "SCH-001",
+    "old_gold": [
+      {
+        "weight": "2.000",
+        "tested_purity_fraction": "0.9167",
+        "cash_buyback": false
+      }
+    ],
+    "payments": [
+      {
+        "mode": "UPI",
+        "amount": "100000"
+      }
+    ]
+  },
+  {
+    "type": "INVOICE",
+    "invoice_id": "INV-0002",
+    "timestamp": "2026-12-06T12:00:00",
+    "customer_id": "C-002",
+    "items": [
+      {
+        "tag_id": "S-2001"
+      }
+    ],
+    "payments": [
+      {
+        "mode": "CASH",
+        "amount": "3000"
+      }
+    ]
+  },
+  {
+    "type": "RETURN",
+    "invoice_id": "INV-0002",
+    "return_timestamp": "2026-12-13T12:00:00"
+  }
+]

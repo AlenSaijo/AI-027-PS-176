@@ -50,26 +50,40 @@ class BillingWebState:
         self.commands_path = Path(commands_path)
         self.out_dir = Path(out_dir)
         self._lock = threading.Lock()
-        self.engine: BillingEngine
+        self.engine: BillingEngine | None = None
         self.rejected: list[dict[str, Any]] = []
         self.returns: list[dict[str, Any]] = []
+        self.load_error: str | None = None
         self.reload_batch()
 
     def reload_batch(self) -> dict[str, Any]:
         with self._lock:
-            engine = BillingEngine(
-                load_rates(self.data_dir / "rate_board.json"),
-                load_catalogue(self.data_dir / "catalogue.csv"),
-                read_json(self.data_dir / "customers.json"),
-                read_json(self.data_dir / "schemes.json"),
-            )
-            commands = read_json(self.commands_path)
+            try:
+                engine = BillingEngine(
+                    load_rates(self.data_dir / "rate_board.json"),
+                    load_catalogue(self.data_dir / "catalogue.csv"),
+                    read_json(self.data_dir / "customers.json"),
+                    read_json(self.data_dir / "schemes.json"),
+                )
+                commands = read_json(self.commands_path)
+                if not isinstance(commands, list):
+                    raise ValueError(f"Commands file must contain a JSON array: {self.commands_path}")
+            except Exception as exc:
+                self.engine = None
+                self.rejected = []
+                self.returns = []
+                self.load_error = f"Failed to load workspace data: {exc}"
+                return self._snapshot_unlocked()
+
             rejected: list[dict[str, Any]] = []
             returns: list[dict[str, Any]] = []
             for command in commands:
                 kind = str(command.get("type", "INVOICE")).upper()
                 try:
                     if kind == "INVOICE":
+                        inv_id = str(command.get("invoice_id", ""))
+                        if any(x["invoice_id"] == inv_id for x in engine.accepted_invoices):
+                            raise ValueError(f"Duplicate invoice_id: {inv_id}")
                         engine.create_invoice(command)
                     elif kind == "RETURN":
                         returns.append(engine.process_return(command))
@@ -86,14 +100,30 @@ class BillingWebState:
             self.engine = engine
             self.rejected = rejected
             self.returns = returns
+            self.load_error = None
+            invoices_dir = self.out_dir / "invoices"
+            if invoices_dir.exists():
+                for stale in list(invoices_dir.glob("*.json")) + list(invoices_dir.glob("*.txt")):
+                    stale.unlink()
             write_outputs(self.out_dir, self.engine.accepted_invoices, self.rejected, self.returns)
             return self._snapshot_unlocked()
 
     def run_command(self, command: dict[str, Any]) -> tuple[bool, dict[str, Any]]:
         with self._lock:
+            if self.engine is None:
+                reason = self.load_error or "Billing engine is not initialized"
+                return False, {
+                    "ok": False,
+                    "status": "ERROR",
+                    "reason": reason,
+                    "snapshot": self._snapshot_unlocked(),
+                }
             kind = str(command.get("type", "INVOICE")).upper()
             try:
                 if kind == "INVOICE":
+                    inv_id = str(command.get("invoice_id", ""))
+                    if any(x["invoice_id"] == inv_id for x in self.engine.accepted_invoices):
+                        raise ValueError(f"Duplicate invoice_id: {inv_id}")
                     result = self.engine.create_invoice(command)
                     outcome = {"ok": True, "status": "ACCEPTED", "result": result}
                 elif kind == "RETURN":
@@ -119,6 +149,36 @@ class BillingWebState:
             return self._snapshot_unlocked()
 
     def _snapshot_unlocked(self) -> dict[str, Any]:
+        if self.engine is None:
+            return {
+                "error": self.load_error or "Billing engine not loaded",
+                "paths": {
+                    "data_dir": str(self.data_dir),
+                    "commands_path": str(self.commands_path),
+                    "out_dir": str(self.out_dir),
+                },
+                "summary": {
+                    "accepted_count": 0,
+                    "rejected_count": 0,
+                    "returns_count": 0,
+                    "total_metal_value": "0.00",
+                    "total_gst": "0.00",
+                    "total_exchange_value": "0.00",
+                    "total_payable": "0.00",
+                    "total_refunds": "0.00",
+                },
+                "invoices": [],
+                "returns": [],
+                "rejections": [],
+                "daily_report": [],
+                "reference": {
+                    "catalogue": [],
+                    "rates": [],
+                    "customers": {},
+                    "schemes": {},
+                },
+            }
+
         invoices = []
         total_payable = Decimal("0")
         total_metal = Decimal("0")
@@ -162,6 +222,7 @@ class BillingWebState:
             for r in self.engine.rates
         ]
         return {
+            "error": None,
             "paths": {
                 "data_dir": str(self.data_dir),
                 "commands_path": str(self.commands_path),
@@ -190,7 +251,7 @@ class BillingWebState:
         }
 
 
-INDEX_HTML = """<!DOCTYPE html>
+INDEX_HTML = r"""<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="utf-8" />
@@ -488,7 +549,9 @@ INDEX_HTML = """<!DOCTYPE html>
 
   <main>
     <div id="status-banner" class="banner"></div>
-    <section class="kpis" id="kpis"></section>
+    <section class="kpis" id="kpis">
+      <div class="kpi"><div class="kpi-label">Workspace</div><div class="kpi-value">Loading...</div><div class="kpi-sub">Connecting to billing engine</div></div>
+    </section>
 
     <nav class="tabs" id="tabs">
       <button class="tab active" data-tab="invoices">Invoices</button>
@@ -503,9 +566,9 @@ INDEX_HTML = """<!DOCTYPE html>
         <div class="card">
           <div class="card-header">
             <h2 class="card-title">Accepted Invoices</h2>
-            <span class="muted" id="invoice-count-label">0</span>
+            <span class="muted" id="invoice-count-label">Loading...</span>
           </div>
-          <div id="invoice-list"></div>
+          <div id="invoice-list"><p class="muted">Loading invoices...</p></div>
         </div>
         <div id="invoice-detail"></div>
       </div>
@@ -615,7 +678,7 @@ INDEX_HTML = """<!DOCTYPE html>
         </div>
 
         <div style="display:flex;gap:10px;align-items:center;">
-          <button class="primary" onclick="submitCommand()">Execute Command</button>
+          <button class="primary" id="execute-cmd-btn" onclick="submitCommand()">Execute Command</button>
           <span class="muted">Use "Re-run Batch Commands" in the header anytime to reset to the input command file.</span>
         </div>
       </div>
@@ -647,6 +710,26 @@ INDEX_HTML = """<!DOCTYPE html>
       el.className = "banner show " + (ok ? "ok" : "err");
     }
 
+    function clearBanner() {
+      const el = document.getElementById("status-banner");
+      el.textContent = "";
+      el.className = "banner";
+    }
+
+    function renderErrorState(message) {
+      document.getElementById("paths-subtitle").textContent = "Workspace unavailable";
+      document.getElementById("kpis").innerHTML = `
+        <div class="kpi"><div class="kpi-label">Status</div><div class="kpi-value" style="color:var(--red);">Error</div><div class="kpi-sub">${esc(message)}</div></div>
+      `;
+      document.getElementById("invoice-count-label").textContent = "Unavailable";
+      document.getElementById("invoice-list").innerHTML = `<p class="muted">${esc(message)}</p>`;
+      document.getElementById("invoice-detail").innerHTML = `<div class="card"><p class="muted">${esc(message)}</p></div>`;
+      document.getElementById("daily-report-table").innerHTML = `<p class="muted">${esc(message)}</p>`;
+      document.getElementById("returns-table").innerHTML = `<p class="muted">${esc(message)}</p>`;
+      document.getElementById("rejections-table").innerHTML = `<p class="muted">${esc(message)}</p>`;
+      showBanner(message, false);
+    }
+
     document.getElementById("tabs").addEventListener("click", (e) => {
       const btn = e.target.closest(".tab");
       if (!btn) return;
@@ -657,23 +740,66 @@ INDEX_HTML = """<!DOCTYPE html>
     });
 
     async function loadState() {
-      const res = await fetch("/api/state");
-      STATE = await res.json();
-      if (!SELECTED_INVOICE_ID || !STATE.invoices.some((i) => i.invoice_id === SELECTED_INVOICE_ID)) {
-        SELECTED_INVOICE_ID = STATE.invoices.length ? STATE.invoices[0].invoice_id : null;
+      if (window.location.protocol === "file:") {
+        renderErrorState("Open this dashboard through the running backend server (e.g. http://127.0.0.1:8000), not directly as a local file.");
+        return;
       }
-      render();
+      document.getElementById("paths-subtitle").textContent = "Loading workspace state...";
+      try {
+        const res = await fetch("/api/state", { cache: "no-store" });
+        let data = null;
+        try {
+          data = await res.json();
+        } catch (_) {
+          data = null;
+        }
+        if (!res.ok || !data || data.error) {
+          const msg = (data && data.error) ? data.error : `Backend returned HTTP ${res.status}`;
+          renderErrorState(msg);
+          return;
+        }
+        STATE = data;
+        if (!SELECTED_INVOICE_ID || !STATE.invoices.some((i) => i.invoice_id === SELECTED_INVOICE_ID)) {
+          SELECTED_INVOICE_ID = STATE.invoices.length ? STATE.invoices[0].invoice_id : null;
+        }
+        clearBanner();
+        render();
+      } catch (err) {
+        renderErrorState(`Unable to reach backend service (${err && err.message ? err.message : "connection failed"}).`);
+      }
     }
 
     async function rerunBatch() {
-      const res = await fetch("/api/run", { method: "POST" });
-      STATE = await res.json();
-      SELECTED_INVOICE_ID = STATE.invoices.length ? STATE.invoices[0].invoice_id : null;
-      render();
-      showBanner(
-        `Batch complete. Accepted: ${STATE.summary.accepted_count}, Rejected: ${STATE.summary.rejected_count}, Returns: ${STATE.summary.returns_count}.`,
-        true
-      );
+      const btn = document.getElementById("rerun-btn");
+      const originalText = btn.textContent;
+      btn.disabled = true;
+      btn.textContent = "Running...";
+      try {
+        const res = await fetch("/api/run", { method: "POST", cache: "no-store" });
+        let data = null;
+        try {
+          data = await res.json();
+        } catch (_) {
+          data = null;
+        }
+        if (!res.ok || !data || data.error) {
+          const msg = (data && data.error) ? data.error : `Batch execution failed (HTTP ${res.status})`;
+          renderErrorState(msg);
+          return;
+        }
+        STATE = data;
+        SELECTED_INVOICE_ID = STATE.invoices.length ? STATE.invoices[0].invoice_id : null;
+        render();
+        showBanner(
+          `Batch complete. Accepted: ${STATE.summary.accepted_count}, Rejected: ${STATE.summary.rejected_count}, Returns: ${STATE.summary.returns_count}.`,
+          true
+        );
+      } catch (err) {
+        showBanner(`Failed to reach backend service (${err && err.message ? err.message : "connection failed"}).`, false);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = originalText;
+      }
     }
 
     function toggleCommandFields() {
@@ -682,9 +808,17 @@ INDEX_HTML = """<!DOCTYPE html>
     }
 
     async function submitCommand() {
+      if (!STATE) {
+        showBanner("Workspace state is not loaded yet.", false);
+        return;
+      }
       const type = document.getElementById("cmd-type").value;
       const invoiceId = document.getElementById("cmd-invoice-id").value.trim();
       const ts = document.getElementById("cmd-timestamp").value.trim();
+      if (!invoiceId || !ts) {
+        showBanner("Invoice ID and Timestamp are required.", false);
+        return;
+      }
       const payload = type === "RETURN"
         ? { type: "RETURN", invoice_id: invoiceId, return_timestamp: ts }
         : {
@@ -700,20 +834,34 @@ INDEX_HTML = """<!DOCTYPE html>
               amount: document.getElementById("cmd-pay-amount").value || "0"
             }]
           };
-      const res = await fetch("/api/command", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload)
-      });
-      const data = await res.json();
-      STATE = data.snapshot;
-      if (data.ok) {
-        if (type === "INVOICE") SELECTED_INVOICE_ID = data.result.invoice_id;
-        render();
-        showBanner(`${data.status} ${invoiceId} processed successfully.`, true);
-      } else {
-        render();
-        showBanner(`REJECTED ${invoiceId}: ${data.reason}`, false);
+      const btn = document.getElementById("execute-cmd-btn");
+      const originalText = btn.textContent;
+      btn.disabled = true;
+      btn.textContent = "Executing...";
+      try {
+        const res = await fetch("/api/command", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload)
+        });
+        const data = await res.json();
+        if (data && data.snapshot) {
+          STATE = data.snapshot;
+        }
+        if (res.ok && data && data.ok) {
+          if (type === "INVOICE") SELECTED_INVOICE_ID = data.result.invoice_id;
+          render();
+          showBanner(`${data.status} ${invoiceId} processed successfully.`, true);
+        } else {
+          if (STATE) render();
+          const reason = (data && (data.reason || data.error)) || `Command failed (HTTP ${res.status})`;
+          showBanner(`REJECTED ${invoiceId}: ${reason}`, false);
+        }
+      } catch (err) {
+        showBanner(`Failed to execute command (${err && err.message ? err.message : "connection failed"}).`, false);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = originalText;
       }
     }
 
@@ -1045,7 +1193,9 @@ def make_handler(state: BillingWebState):
                 self._send(HTTPStatus.OK, "text/html; charset=utf-8", INDEX_HTML.encode("utf-8"))
                 return
             if path == "/api/state":
-                self._send(HTTPStatus.OK, "application/json; charset=utf-8", _json_bytes(state.snapshot()))
+                snap = state.snapshot()
+                status = HTTPStatus.INTERNAL_SERVER_ERROR if snap.get("error") else HTTPStatus.OK
+                self._send(status, "application/json; charset=utf-8", _json_bytes(snap))
                 return
             allowed_files = {
                 "/api/files/daily_metal_report.json": ("application/json; charset=utf-8", state.out_dir / "daily_metal_report.json"),
@@ -1060,13 +1210,24 @@ def make_handler(state: BillingWebState):
                     return
                 self._send(HTTPStatus.OK, ctype, file_path.read_bytes())
                 return
+            if path.startswith("/api/files/invoices/"):
+                name = path.removeprefix("/api/files/invoices/")
+                if "/" not in name and "\\" not in name and (name.endswith(".json") or name.endswith(".txt")):
+                    file_path = state.out_dir / "invoices" / name
+                    if file_path.exists():
+                        ctype = "application/json; charset=utf-8" if name.endswith(".json") else "text/plain; charset=utf-8"
+                        self._send(HTTPStatus.OK, ctype, file_path.read_bytes())
+                        return
+                self._send(HTTPStatus.NOT_FOUND, "application/json; charset=utf-8", _json_bytes({"error": "Invoice file not found"}))
+                return
             self._send(HTTPStatus.NOT_FOUND, "application/json; charset=utf-8", _json_bytes({"error": "Not found"}))
 
         def do_POST(self) -> None:
             path = urlparse(self.path).path
             if path == "/api/run":
                 snapshot = state.reload_batch()
-                self._send(HTTPStatus.OK, "application/json; charset=utf-8", _json_bytes(snapshot))
+                status = HTTPStatus.INTERNAL_SERVER_ERROR if snapshot.get("error") else HTTPStatus.OK
+                self._send(status, "application/json; charset=utf-8", _json_bytes(snapshot))
                 return
             if path == "/api/command":
                 try:
@@ -1079,7 +1240,12 @@ def make_handler(state: BillingWebState):
                     self._send(HTTPStatus.BAD_REQUEST, "application/json; charset=utf-8", _json_bytes({"ok": False, "error": str(exc)}))
                     return
                 ok, outcome = state.run_command(payload)
-                status = HTTPStatus.OK if ok else HTTPStatus.UNPROCESSABLE_ENTITY
+                if ok:
+                    status = HTTPStatus.OK
+                elif outcome.get("status") == "ERROR":
+                    status = HTTPStatus.INTERNAL_SERVER_ERROR
+                else:
+                    status = HTTPStatus.UNPROCESSABLE_ENTITY
                 self._send(status, "application/json; charset=utf-8", _json_bytes(outcome))
                 return
             self._send(HTTPStatus.NOT_FOUND, "application/json; charset=utf-8", _json_bytes({"error": "Not found"}))
@@ -1111,13 +1277,18 @@ def serve(
     port: int = 8000,
 ) -> None:
     server, state = create_server(data_dir, commands_path, out_dir, host=host, port=port)
-    snap = state.snapshot()["summary"]
+    snap = state.snapshot()
     actual_host, actual_port = server.server_address
-    print(f"Jewellery Billing Engine UI running at http://{actual_host}:{actual_port}")
-    print(
-        f"Loaded batch outputs -> Accepted: {snap['accepted_count']} | "
-        f"Rejected: {snap['rejected_count']} | Returns: {snap['returns_count']}"
-    )
+    print(f"Jewellery Billing Engine UI running at http://{actual_host}:{actual_port}", flush=True)
+    if snap.get("error"):
+        print(f"Warning: {snap['error']}", flush=True)
+    else:
+        summary = snap["summary"]
+        print(
+            f"Loaded batch outputs -> Accepted: {summary['accepted_count']} | "
+            f"Rejected: {summary['rejected_count']} | Returns: {summary['returns_count']}",
+            flush=True,
+        )
     try:
         server.serve_forever()
     except KeyboardInterrupt:

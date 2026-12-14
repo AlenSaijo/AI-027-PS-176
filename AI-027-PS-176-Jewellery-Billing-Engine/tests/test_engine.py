@@ -14,6 +14,7 @@ class EngineTests(unittest.TestCase):
         catalogue = {
             "A": CatalogueItem("A","GOLD","22K",Decimal("3"),Decimal("0"),"PER_GRAM",Decimal("100"),Decimal("0"),Decimal("0"),"AB12CD",False),
             "B": CatalogueItem("B","GOLD","22K",Decimal("2"),Decimal("0"),"PERCENT",Decimal("2"),Decimal("0"),Decimal("0"),"",False),
+            "M": CatalogueItem("M","GOLD","22K",Decimal("2"),Decimal("0"),"PERCENT",Decimal("2"),Decimal("0"),Decimal("0"),"CD34EF",False),
         }
         self.engine = BillingEngine(rates,catalogue,{"C":{"pan":"ABCDE1234F"}},{})
     def invoice(self, **kwargs):
@@ -25,7 +26,7 @@ class EngineTests(unittest.TestCase):
         inv = self.invoice()
         self.assertEqual(inv["lines"][0]["rate_per_gram"], Decimal("7000.00"))
     def test_minimum_making_charge(self):
-        inv = self.invoice(items=[{"tag_id":"B"}])
+        inv = self.invoice(items=[{"tag_id":"M"}])
         self.assertEqual(inv["lines"][0]["making_before_discount"], Decimal("500.00"))
     def test_huid_duplicate_blocks_second_sale(self):
         self.invoice()

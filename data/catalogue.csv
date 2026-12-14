@@ -1,0 +1,5 @@
+tag_id,metal,purity,gross_weight,stone_weight,making_type,making_value,wastage_percent,stone_value,huid,handcrafted
+G-1001,GOLD,22K,8.500,0.500,PER_GRAM,180,5,2500,AB12CD,true
+G-1002,GOLD,18K,4.200,0.200,PERCENT,12,0,0,EF34GH,false
+G-1003,GOLD,22K,2.000,0,PER_GRAM,150,3,0,JK56LM,true
+S-2001,SILVER,925,20.000,0,PER_GRAM,20,0,0,,false

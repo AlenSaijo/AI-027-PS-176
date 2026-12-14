@@ -1,0 +1,9 @@
+[project]
+name = "ai-027-ps-176-jewellery-billing"
+version = "1.0.0"
+description = "Command-file-driven jewellery retail billing engine"
+requires-python = ">=3.10"
+dependencies = []
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

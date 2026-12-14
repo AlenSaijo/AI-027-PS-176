@@ -1,0 +1,10 @@
+{
+  "C-001": {
+    "name": "Sample Customer One",
+    "pan": "ABCDE1234F"
+  },
+  "C-002": {
+    "name": "Sample Customer Two",
+    "pan": ""
+  }
+}

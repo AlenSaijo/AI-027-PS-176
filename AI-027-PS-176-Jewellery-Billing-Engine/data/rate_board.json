@@ -1,0 +1,50 @@
+[
+  {
+    "metal": "GOLD",
+    "purity": "24K",
+    "rate_per_gram": "7500",
+    "effective_at": "2026-12-01T09:00:00"
+  },
+  {
+    "metal": "GOLD",
+    "purity": "22K",
+    "rate_per_gram": "6875",
+    "effective_at": "2026-12-01T09:00:00"
+  },
+  {
+    "metal": "GOLD",
+    "purity": "18K",
+    "rate_per_gram": "5625",
+    "effective_at": "2026-12-01T09:00:00"
+  },
+  {
+    "metal": "GOLD",
+    "purity": "14K",
+    "rate_per_gram": "4387.5",
+    "effective_at": "2026-12-01T09:00:00"
+  },
+  {
+    "metal": "SILVER",
+    "purity": "999",
+    "rate_per_gram": "95",
+    "effective_at": "2026-12-01T09:00:00"
+  },
+  {
+    "metal": "SILVER",
+    "purity": "925",
+    "rate_per_gram": "87",
+    "effective_at": "2026-12-01T09:00:00"
+  },
+  {
+    "metal": "GOLD",
+    "purity": "24K",
+    "rate_per_gram": "7600",
+    "effective_at": "2026-12-05T10:00:00"
+  },
+  {
+    "metal": "GOLD",
+    "purity": "22K",
+    "rate_per_gram": "6967",
+    "effective_at": "2026-12-05T10:00:00"
+  }
+]
